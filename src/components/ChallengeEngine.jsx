@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, lazy, Suspense } from 'react';
 import { CheckCircle2, XCircle, ChevronRight, HelpCircle, ArrowRight, Lightbulb } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { useNavigate } from 'react-router-dom';
@@ -11,13 +11,34 @@ export function ChallengeEngine({ challenge, nextLevelId }) {
   const { completeLevel } = useStore();
   const navigate = useNavigate();
 
-  const isCorrect = isSubmitted && selectedOption && challenge.options.find(o => o.id === selectedOption)?.isCorrect;
+  // Dynamically load the lab component if it exists
+  const LabComponent = challenge.labComponent
+    ? lazy(() => import(`../challenges/${challenge.labComponent}.jsx`).then(module => ({ default: module[challenge.labComponent] })))
+    : null;
+
+  let isCorrect = false;
+  if (isSubmitted && selectedOption) {
+     if (challenge.options) {
+        const option = challenge.options.find(o => o.id === selectedOption);
+        isCorrect = option ? option.isCorrect : false;
+     } else {
+        isCorrect = selectedOption === challenge.correctId;
+     }
+  }
 
   const handleSubmit = () => {
     if (!selectedOption) return;
     setIsSubmitted(true);
 
-    if (challenge.options.find(o => o.id === selectedOption)?.isCorrect) {
+    let correct = false;
+    if (challenge.options) {
+       const option = challenge.options.find(o => o.id === selectedOption);
+       correct = option ? option.isCorrect : false;
+    } else {
+       correct = selectedOption === challenge.correctId;
+    }
+
+    if (correct) {
       completeLevel(challenge.id, challenge.xpReward);
     }
   };
@@ -25,47 +46,30 @@ export function ChallengeEngine({ challenge, nextLevelId }) {
   const handleNext = () => {
     if (nextLevelId) {
       navigate(`/challenge/${nextLevelId}`);
-      // Reset state for new challenge
       setSelectedOption(null);
       setIsSubmitted(false);
       setShowHint(false);
     } else {
-      navigate('/worlds'); // Or a completion page
+      navigate('/worlds');
     }
   };
 
-  return (
-    <div className="max-w-2xl mx-auto w-full pb-24">
-      <div className="mb-8">
-        <div className="flex items-center gap-3 mb-4">
-          <span className="px-3 py-1 bg-surface border border-border rounded-full text-xs font-bold text-textMuted uppercase tracking-wider shadow-sm">
-            Level {challenge.id} • {challenge.difficulty}
-          </span>
-          <span className="px-3 py-1 bg-primary/10 text-primary rounded-full text-xs font-bold shadow-sm">
-            +{challenge.xpReward} XP
-          </span>
-        </div>
-        <h1 className="text-3xl font-black text-textMain mb-6">{challenge.title}</h1>
+  const renderOptions = () => {
+    if (challenge.type === 'interactive-lab' && LabComponent) {
+      return (
+        <Suspense fallback={<div className="p-8 text-center text-gray-500">Loading lab environment...</div>}>
+          <LabComponent
+            selectedOption={selectedOption}
+            setSelectedOption={setSelectedOption}
+            isSubmitted={isSubmitted}
+          />
+        </Suspense>
+      );
+    }
 
-        {/* Lesson Area */}
-        <div className="mb-6 p-5 bg-surface border border-border rounded-2xl shadow-sm">
-          <h3 className="text-sm font-bold text-primary uppercase tracking-wider mb-2">Mini Lesson</h3>
-          <p className="text-textMain leading-relaxed">{challenge.lesson}</p>
-        </div>
-
-        {/* Assistant initial message */}
-        <AssistantBubble message={challenge.assistantMessage} />
-
-        {/* Scenario */}
-        <div className="p-5 bg-gray-50 border border-border rounded-2xl text-textMain leading-relaxed shadow-inner">
-          <p className="font-medium">{challenge.scenario}</p>
-        </div>
-      </div>
-
-      <div className="mb-8">
-        <h2 className="text-xl font-bold text-textMain mb-4">{challenge.task}</h2>
+    return (
         <div className="space-y-3">
-          {challenge.options.map((option) => (
+          {challenge.options?.map((option) => (
             <button
               key={option.id}
               onClick={() => !isSubmitted && setSelectedOption(option.id)}
@@ -105,6 +109,38 @@ export function ChallengeEngine({ challenge, nextLevelId }) {
             </button>
           ))}
         </div>
+    );
+  };
+
+  return (
+    <div className="max-w-3xl mx-auto w-full pb-24">
+      <div className="mb-6">
+        <div className="flex items-center justify-between mb-4">
+            <div className="flex items-center gap-3">
+                <span className="px-3 py-1 bg-surface border border-border rounded-full text-xs font-bold text-textMuted uppercase tracking-wider shadow-sm">
+                    Level {challenge.id} • {challenge.difficulty}
+                </span>
+            </div>
+            <span className="px-3 py-1 bg-primary/10 text-primary rounded-full text-xs font-bold shadow-sm">
+                +{challenge.xpReward} XP
+            </span>
+        </div>
+
+        <h1 className="text-3xl font-black text-textMain mb-4">{challenge.title}</h1>
+
+        <div className="mb-6 p-5 bg-blue-50 border border-blue-100 rounded-2xl shadow-sm">
+          <h3 className="text-xs font-bold text-primary uppercase tracking-wider mb-2">Lesson</h3>
+          <p className="text-blue-900 leading-relaxed font-medium">{challenge.lesson}</p>
+        </div>
+
+        <AssistantBubble message={challenge.assistantMessage} />
+      </div>
+
+      <div className="mb-8 relative">
+        {challenge.task && <h2 className="text-xl font-bold text-textMain mb-4">{challenge.task}</h2>}
+        <div className="mb-6">
+            {renderOptions()}
+        </div>
       </div>
 
       {!isSubmitted && (
@@ -126,7 +162,7 @@ export function ChallengeEngine({ challenge, nextLevelId }) {
                 : 'bg-gray-100 border border-border text-gray-400 cursor-not-allowed'
             }`}
           >
-            Check Answer
+            Confirm Decision
           </button>
         </div>
       )}
@@ -145,11 +181,11 @@ export function ChallengeEngine({ challenge, nextLevelId }) {
             </div>
             <div className="flex-1 w-full">
               <h3 className={`text-2xl font-black mb-3 ${isCorrect ? 'text-success' : 'text-error'}`}>
-                {isCorrect ? 'Mission Accomplished!' : 'Not Quite Right'}
+                {isCorrect ? 'Analysis Correct' : 'Analysis Incorrect'}
               </h3>
 
               <div className="bg-white p-5 rounded-2xl border border-border shadow-sm mb-6">
-                <h4 className="text-xs font-bold uppercase tracking-wider text-textMuted mb-2">Explanation</h4>
+                <h4 className="text-xs font-bold uppercase tracking-wider text-textMuted mb-2">Technical Breakdown</h4>
                 <p className="text-textMain leading-relaxed font-medium">
                   {challenge.explanation}
                 </p>
@@ -168,7 +204,7 @@ export function ChallengeEngine({ challenge, nextLevelId }) {
                   onClick={() => setIsSubmitted(false)}
                   className="flex items-center justify-center w-full gap-2 px-8 py-4 bg-gray-100 text-textMain border border-border font-bold text-lg rounded-xl hover:bg-gray-200 transition-colors"
                 >
-                  Try Again
+                  Analyze Again
                 </button>
               )}
             </div>
